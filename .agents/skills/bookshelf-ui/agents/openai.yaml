@@ -1,0 +1,6 @@
+interface:
+  display_name: "BookShelf UI"
+  short_description: "Спокойный дизайн личной книжной полки"
+  default_prompt: "Используй $bookshelf-ui для дизайна и проверки интерфейса BookShelf по текущему PRD и выбранному шагу, опираясь на четыре референса."
+policy:
+  allow_implicit_invocation: true
