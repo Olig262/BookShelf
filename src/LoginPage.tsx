@@ -1,22 +1,29 @@
 import { useRef, useState } from 'react';
 import type { FormEvent, JSX } from 'react';
-import { demoCredentials, validateDemoLogin } from './auth';
+import { validateLoginFields } from './auth';
 import type { LoginErrors } from './auth';
+import { apiRequest, ApiClientError, errorMessage } from './api';
+import { useApiScope } from './useApiScope';
 
 interface LoginPageProps {
   onLogin: (email: string) => void;
+  notice?: string;
 }
 
-export function LoginPage({ onLogin }: LoginPageProps): JSX.Element {
+export function LoginPage({ onLogin, notice }: LoginPageProps): JSX.Element {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<LoginErrors>({});
   const emailInput = useRef<HTMLInputElement>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
+  const scope = useApiScope();
+  const submitting = useRef(false);
+  const [busy, setBusy] = useState(false);
 
-  function submitLogin(event: FormEvent<HTMLFormElement>) {
+  async function submitLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const result = validateDemoLogin(email, password);
+    if (submitting.current) return;
+    const result = validateLoginFields(email, password);
     setErrors(result.errors);
 
     if (Object.keys(result.errors).length > 0) {
@@ -25,8 +32,21 @@ export function LoginPage({ onLogin }: LoginPageProps): JSX.Element {
       return;
     }
 
-    setPassword('');
-    onLogin(result.email);
+    submitting.current = true;
+    setBusy(true);
+    const signal = scope.current.signal;
+    try {
+      const data = await apiRequest<{ user: { email: string } }>('/api/auth/login', { method: 'POST', body: { email: result.email, password }, signal });
+      if (signal.aborted) return;
+      setPassword('');
+      onLogin(data.user.email);
+    } catch (error) {
+      if (signal.aborted) return;
+      setErrors({ ...(error instanceof ApiClientError ? error.fields : {}), form: errorMessage(error) });
+    } finally {
+      submitting.current = false;
+      if (!signal.aborted) setBusy(false);
+    }
   }
 
   return (
@@ -40,7 +60,8 @@ export function LoginPage({ onLogin }: LoginPageProps): JSX.Element {
           <p className="subtitle">Личная книжная полка</p>
         </header>
         <h2 id="login-title">Вход в книжную полку</h2>
-        <p className="login-note">Учебный вход · настоящая авторизация появится на втором этапе</p>
+        <p className="login-note">Войдите с аккаунтом владельца полки.</p>
+        {notice && <p className="login-note" role="status">{notice}</p>}
 
         <form className="login-form" noValidate onSubmit={submitLogin}>
           <div className="field">
@@ -52,6 +73,7 @@ export function LoginPage({ onLogin }: LoginPageProps): JSX.Element {
               autoComplete="username"
               value={email}
               required
+              disabled={busy}
               aria-invalid={Boolean(errors.email)}
               aria-describedby={errors.email ? 'login-email-error' : undefined}
               onChange={(event) => setEmail(event.target.value)}
@@ -67,6 +89,7 @@ export function LoginPage({ onLogin }: LoginPageProps): JSX.Element {
               autoComplete="current-password"
               value={password}
               required
+              disabled={busy}
               aria-invalid={Boolean(errors.password || errors.form)}
               aria-describedby={errors.password ? 'login-password-error' : errors.form ? 'login-error' : undefined}
               onChange={(event) => setPassword(event.target.value)}
@@ -74,16 +97,9 @@ export function LoginPage({ onLogin }: LoginPageProps): JSX.Element {
             {errors.password && <p className="field-error" id="login-password-error">{errors.password}</p>}
           </div>
           {errors.form && <p className="field-error" id="login-error" role="alert">{errors.form}</p>}
-          <button className="primary-button" type="submit">Войти</button>
+          <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Входим…' : 'Войти'}</button>
         </form>
 
-        <aside className="demo-credentials" aria-label="Данные для учебного входа">
-          <h3>Данные для учебного входа</h3>
-          <dl>
-            <div><dt>Email</dt><dd><code>{demoCredentials.email}</code></dd></div>
-            <div><dt>Пароль</dt><dd><code>{demoCredentials.password}</code></dd></div>
-          </dl>
-        </aside>
       </section>
     </main>
   );

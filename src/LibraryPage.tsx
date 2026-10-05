@@ -1,26 +1,87 @@
 import type { JSX, MouseEvent } from 'react';
-import { useRef, useState } from 'react';
-import { demoBooks, statusLabels } from './books';
-import { changeBookStatus, filterBooks, summarizeBooks } from './library';
+import { useEffect, useRef, useState } from 'react';
+import { statusLabels } from './books';
+import { filterBooks, summarizeBooks } from './library';
 import { AddBookDialog } from './AddBookDialog';
 import type { Book, BookDraft, BookFilter, ReadingStatus } from './types';
+import { apiRequest, ApiClientError, errorMessage } from './api';
+import { useApiScope } from './useApiScope';
 
 interface LibraryPageProps {
   email: string;
   onLogout: () => void;
+  onExpired: () => void;
 }
 
-export function LibraryPage({ email, onLogout }: LibraryPageProps): JSX.Element {
-  const [books, setBooks] = useState<Book[]>(() => demoBooks.map((book) => ({ ...book })));
+export function LibraryPage({ email, onLogout, onExpired }: LibraryPageProps): JSX.Element {
+  const [books, setBooks] = useState<Book[] | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
+  const pending = useRef(new Set<string>());
+  const logoutPending = useRef(false);
+  const scope = useApiScope();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const opener = useRef<HTMLButtonElement | null>(null);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<BookFilter>('all');
   const searchInput = useRef<HTMLInputElement>(null);
-  const summary = summarizeBooks(books);
-  const visibleBooks = filterBooks(books, query, status);
+  const summary = summarizeBooks(books ?? []);
+  const visibleBooks = filterBooks(books ?? [], query, status);
   const hasFilters = query !== '' || status !== 'all';
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([scope.current.signal, controller.signal]);
+    setLoadError('');
+    apiRequest<{ books: Book[] }>('/api/books', { signal })
+      .then(data => { if (!signal.aborted) setBooks(data.books); })
+      .catch(error => {
+        if (signal.aborted) return;
+        if (error instanceof ApiClientError && error.status === 401) onExpired();
+        else setLoadError(errorMessage(error));
+      });
+    return () => controller.abort();
+  }, [retry]);
+
+  async function logout() {
+    if (logoutPending.current) return;
+    logoutPending.current = true;
+    setLoggingOut(true);
+    setActionError('');
+    const signal = scope.current.signal;
+    try {
+      await apiRequest('/api/auth/logout', { method: 'POST', signal });
+      if (!signal.aborted) onLogout();
+    } catch (error) {
+      if (!signal.aborted) setActionError(errorMessage(error));
+    } finally {
+      logoutPending.current = false;
+      if (!signal.aborted) setLoggingOut(false);
+    }
+  }
+
+  async function updateStatus(id: string, value: ReadingStatus) {
+    if (pending.current.has(id) || logoutPending.current) return;
+    pending.current.add(id);
+    setPendingIds(new Set(pending.current));
+    setActionError('');
+    const signal = scope.current.signal;
+    try {
+      const data = await apiRequest<{ book: Book }>(`/api/books/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: { status: value }, signal });
+      if (!signal.aborted) setBooks(current => current?.map(book => book.id === id ? data.book : book) ?? null);
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error instanceof ApiClientError && error.status === 401) onExpired();
+      else setActionError(errorMessage(error));
+    } finally {
+      pending.current.delete(id);
+      if (!signal.aborted) setPendingIds(new Set(pending.current));
+    }
+  }
 
   function openDialog(event: MouseEvent<HTMLButtonElement>) {
     opener.current = event.currentTarget;
@@ -33,10 +94,17 @@ export function LibraryPage({ email, onLogout }: LibraryPageProps): JSX.Element 
     opener.current?.focus();
   }
 
-  function addBook(draft: BookDraft) {
-    const newBook: Book = { ...draft, id: crypto.randomUUID() };
-    setBooks((current) => [newBook, ...current]);
-    setNotice('Книга добавлена');
+  async function addBook(draft: BookDraft) {
+    const signal = scope.current.signal;
+    try {
+      const data = await apiRequest<{ book: Book }>('/api/books', { method: 'POST', body: draft, signal });
+      if (signal.aborted) return;
+      setBooks(current => [data.book, ...(current ?? [])]);
+      setNotice('Книга добавлена');
+    } catch (error) {
+      if (!signal.aborted && error instanceof ApiClientError && error.status === 401) onExpired();
+      throw error;
+    }
   }
 
   function resetFilters() {
@@ -62,14 +130,21 @@ export function LibraryPage({ email, onLogout }: LibraryPageProps): JSX.Element 
           <p className="subtitle">Личная книжная полка</p>
         </div>
         <div className="header-actions">
-          <button className="primary-button" type="button" onClick={openDialog}>Добавить книгу</button>
+          <button className="primary-button" type="button" onClick={openDialog} disabled={books === null || loggingOut}>Добавить книгу</button>
           <div className="user-actions">
             <span className="user-email">{email}</span>
-            <button className="secondary-button" type="button" onClick={onLogout}>Выйти</button>
+            <button className="secondary-button" type="button" onClick={logout} disabled={loggingOut}>{loggingOut ? 'Выходим…' : 'Выйти'}</button>
           </div>
         </div>
       </header>
-      <p className="library-demo-note">Демо · данные сбрасываются при обновлении</p>
+      {actionError && <p className="action-error" role="alert">{actionError}</p>}
+
+      {books === null ? (
+        <section className="library loading-state" aria-live="polite">
+          <p>{loadError || 'Загружаем книги…'}</p>
+          {loadError && <button className="secondary-button state-retry" onClick={() => setRetry(value => value + 1)}>Повторить</button>}
+        </section>
+      ) : <>
 
       <section className="summary" aria-label="Сводка по книжной полке">
         <dl className="summary-grid">
@@ -156,7 +231,9 @@ export function LibraryPage({ email, onLogout }: LibraryPageProps): JSX.Element 
                     className={`book-status book-status--${book.status}`}
                     aria-label={`Статус книги «${book.title}»`}
                     value={book.status}
-                    onChange={(event) => setBooks((current) => changeBookStatus(current, book.id, event.target.value as ReadingStatus))}
+                    disabled={pendingIds.has(book.id) || loggingOut}
+                    aria-busy={pendingIds.has(book.id)}
+                    onChange={(event) => void updateStatus(book.id, event.target.value as ReadingStatus)}
                   >
                     <option value="planned">{statusLabels.planned}</option>
                     <option value="reading">{statusLabels.reading}</option>
@@ -169,6 +246,7 @@ export function LibraryPage({ email, onLogout }: LibraryPageProps): JSX.Element 
         )}
         </div>
       </section>
+      </>}
       {dialogOpen && <AddBookDialog onAdd={addBook} onClose={closeDialog} />}
     </main>
   );

@@ -1,4 +1,4 @@
-import type { Book, ReadingStatus } from './types';
+import type { Book, ReadingStatus } from './types.ts';
 
 export const statusLabels: Record<ReadingStatus, string> = {
   planned: 'Хочу прочитать',

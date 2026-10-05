@@ -5,15 +5,34 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:server": "node --watch --env-file-if-exists=.env server/index.ts",
+    "start:server": "node --env-file-if-exists=.env server/index.ts",
+    "check:server": "tsc --noEmit -p server/tsconfig.json",
+    "db:init": "node --env-file-if-exists=.env server/setup.ts init",
+    "owner:create": "node --env-file-if-exists=.env server/setup.ts create-owner",
+    "owner:password": "node --env-file-if-exists=.env server/setup.ts change-password",
     "test": "node --test tests/*.test.mjs",
+    "test:server": "node --test tests/server-api.test.mjs",
+    "test:integrations": "node --test tests/integrations.test.mjs",
+    "telegram:setup": "node --env-file-if-exists=.env server/integration-setup.ts telegram",
+    "read-token:new": "node --env-file-if-exists=.env server/integration-setup.ts read-token",
+    "start:bot": "node --env-file-if-exists=.env server/telegram.ts",
+    "start:mcp": "node server/mcp.ts",
+    "test:mcp": "node --test tests/mcp.test.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.3.1",
+    "express": "5.2.1",
     "react": "19.0.0",
-    "react-dom": "19.0.0"
+    "react-dom": "19.0.0",
+    "zod": "4.6.5"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.3.1",
+    "@types/express": "5.0.6",
+    "@types/node": "26.6.4",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "typescript": "5.9.3",
