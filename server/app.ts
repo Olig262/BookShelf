@@ -5,12 +5,18 @@ import { bookRoutes } from './book-routes.ts';
 import { requireSession } from './sessions.ts';
 import { ApiError, handleApiError } from './errors.ts';
 import { readRoutes } from './read-routes.ts';
+import { isIP } from 'node:net';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
 
 interface AppOptions {
   origin?: string;
   secureCookie?: boolean;
   now?: () => number;
   readToken?: string;
+  staticDirectory?: string;
+  trustProxy?: string[];
 }
 
 export function createApp(db: DatabaseSync, options: AppOptions = {}) {
@@ -20,6 +26,16 @@ export function createApp(db: DatabaseSync, options: AppOptions = {}) {
   const now = options.now ?? Date.now;
   const app = express();
   app.disable('x-powered-by');
+  const trustedProxies = options.trustProxy ?? (process.env.TRUST_PROXY ?? '').split(',').map(value => value.trim()).filter(Boolean);
+  // Только явные IP/CIDR: не принимаем true, число переходов или широкие псевдонимы.
+  for (const proxy of trustedProxies) {
+    const [address, prefix, extra] = proxy.split('/');
+    const version = isIP(address);
+    if (!version || extra !== undefined || (prefix !== undefined && (!/^\d+$/.test(prefix) || Number(prefix) < 1 || Number(prefix) > (version === 4 ? 32 : 128)))) {
+      throw new Error('TRUST_PROXY должен содержать IP или CIDR доверенного Traefik, разделённые запятыми.');
+    }
+  }
+  app.set('trust proxy', trustedProxies.length ? trustedProxies : false);
   app.use('/api', (_request, response, next) => { response.setHeader('Cache-Control', 'no-store'); next(); });
   app.get('/api/health', (_request, response) => { response.json({ ok: true }); });
   app.use('/api/read', readRoutes(db, options.readToken ?? process.env.BOOKSHELF_READ_TOKEN));
@@ -40,6 +56,23 @@ export function createApp(db: DatabaseSync, options: AppOptions = {}) {
   app.use(express.json({ limit: '16kb' }));
   app.use('/api/auth', authRoutes(db, now, secureCookie));
   app.use('/api/books', bookRoutes(db));
+  // Ни один неизвестный API-маршрут не должен попадать в выдачу HTML.
+  app.use('/api', (_request, _response, next) => next(new ApiError(404, 'NOT_FOUND', 'Маршрут не найден.')));
+  const staticDirectory = options.staticDirectory ?? (process.env.NODE_ENV === 'production'
+    ? fileURLToPath(new URL('../dist/', import.meta.url)) : undefined);
+  if (staticDirectory) {
+    const directory = resolve(staticDirectory);
+    if (!existsSync(resolve(directory, 'index.html'))) throw new Error('Production-сборка dist/index.html не найдена. Выполните npm run build.');
+    app.use(express.static(directory, {
+      index: false, dotfiles: 'ignore',
+      setHeaders: (response, path) => response.setHeader('Cache-Control', path.includes(`${resolve(directory, 'assets')}`)
+        ? 'public, max-age=31536000, immutable' : 'no-cache'),
+    }));
+    app.get('/', (_request, response) => {
+      response.setHeader('Cache-Control', 'no-cache');
+      response.sendFile(resolve(directory, 'index.html'));
+    });
+  }
   app.use((_request, _response, next) => next(new ApiError(404, 'NOT_FOUND', 'Маршрут не найден.')));
   app.use(handleApiError);
   return app;

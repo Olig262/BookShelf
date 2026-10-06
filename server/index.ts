@@ -3,6 +3,11 @@ import { openDatabase } from './database.ts';
 
 const portValue = process.env.PORT ?? '3000';
 const port = Number(portValue);
+const host = process.env.HOST ?? '127.0.0.1';
+if (!['127.0.0.1', '0.0.0.0'].includes(host)) {
+  console.error('HOST должен быть 127.0.0.1 для локального запуска или 0.0.0.0 для контейнера.');
+  process.exit(1);
+}
 if (!/^\d+$/.test(portValue) || !Number.isInteger(port) || port < 1 || port > 65535) {
   console.error('PORT должен быть целым числом от 1 до 65535.');
   process.exit(1);
@@ -11,9 +16,9 @@ if (!/^\d+$/.test(portValue) || !Number.isInteger(port) || port < 1 || port > 65
 const database = openDatabase();
 // Настройки интеграций читаются из окружения при запуске процесса.
 const app = createApp(database);
-const server = app.listen(port, '127.0.0.1');
+const server = app.listen(port, host);
 server.on('listening', () => {
-  console.log(`BookShelf API: http://127.0.0.1:${port}`);
+  console.log(`BookShelf: http://${host}:${port}`);
 });
 
 server.on('error', (error: NodeJS.ErrnoException) => {

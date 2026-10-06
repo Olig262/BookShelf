@@ -1,0 +1,57 @@
+services:
+  app:
+    build: .
+    image: bookshelf:${BOOKSHELF_IMAGE_TAG:-local}
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      DATABASE_PATH: /app/data/bookshelf.sqlite
+      APP_ORIGIN: ${APP_ORIGIN:-https://kodnovo.ru}
+      BOOKSHELF_READ_TOKEN: ${BOOKSHELF_READ_TOKEN:?Set the read token in Dokploy Environment}
+      TRUST_PROXY: ${TRUST_PROXY:?Set the actual Traefik IP or network CIDR}
+    volumes:
+      - bookshelf-data:/app/data
+    networks:
+      - default
+      - dokploy-network
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+  bot:
+    image: bookshelf:${BOOKSHELF_IMAGE_TAG:-local}
+    pull_policy: never
+    profiles: [telegram]
+    command: [node, server/telegram.ts]
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      DATABASE_PATH: /app/data/bookshelf.sqlite
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ALLOWED_USER_ID: ${TELEGRAM_ALLOWED_USER_ID:-}
+    volumes:
+      - bookshelf-data:/app/data
+    depends_on:
+      app: {condition: service_healthy}
+    stop_grace_period: 40s
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+volumes:
+  bookshelf-data:
+networks:
+  dokploy-network:
+    external: true
