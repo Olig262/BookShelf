@@ -44,6 +44,9 @@ services:
       DATABASE_PATH: /app/data/bookshelf.sqlite
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ALLOWED_USER_ID: ${TELEGRAM_ALLOWED_USER_ID:-}
+      # Proxy applies only to bot; Node keeps TLS validation for Telegram.
+      NODE_USE_ENV_PROXY: "1"
+      HTTPS_PROXY: ${TELEGRAM_HTTPS_PROXY:-}
     volumes:
       - bookshelf-data:/app/data
     depends_on:
