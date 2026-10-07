@@ -13,6 +13,8 @@ services:
       APP_ORIGIN: ${APP_ORIGIN:-https://kodnovo.ru}
       BOOKSHELF_READ_TOKEN: ${BOOKSHELF_READ_TOKEN:?Set the read token in Dokploy Environment}
       TRUST_PROXY: ${TRUST_PROXY:?Set the actual Traefik IP or network CIDR}
+      MCP_HTTP_ENABLED: ${MCP_HTTP_ENABLED:-0}
+      BOOKSHELF_MCP_TOKEN: ${BOOKSHELF_MCP_TOKEN:-}
     volumes:
       - bookshelf-data:/app/data
     networks:

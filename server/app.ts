@@ -9,6 +9,8 @@ import { isIP } from 'node:net';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
+import { mcpHttpRoute } from './mcp-http.ts';
+import type { McpHttpOptions } from './mcp-http.ts';
 
 interface AppOptions {
   origin?: string;
@@ -17,6 +19,7 @@ interface AppOptions {
   readToken?: string;
   staticDirectory?: string;
   trustProxy?: string[];
+  mcp?: McpHttpOptions;
 }
 
 export function createApp(db: DatabaseSync, options: AppOptions = {}) {
@@ -36,9 +39,15 @@ export function createApp(db: DatabaseSync, options: AppOptions = {}) {
     }
   }
   app.set('trust proxy', trustedProxies.length ? trustedProxies : false);
+  const readToken = options.readToken ?? process.env.BOOKSHELF_READ_TOKEN;
+  const mcp = options.mcp ?? (process.env.MCP_HTTP_ENABLED === '1' ? {
+    token: process.env.BOOKSHELF_MCP_TOKEN ?? '',
+    apiUrl: `http://127.0.0.1:${process.env.PORT ?? '3000'}`,
+  } : undefined);
+  if (mcp) app.all('/mcp', mcpHttpRoute(mcp, readToken, origin));
   app.use('/api', (_request, response, next) => { response.setHeader('Cache-Control', 'no-store'); next(); });
   app.get('/api/health', (_request, response) => { response.json({ ok: true }); });
-  app.use('/api/read', readRoutes(db, options.readToken ?? process.env.BOOKSHELF_READ_TOKEN));
+  app.use('/api/read', readRoutes(db, readToken));
   // Проверяем сессию до чтения и проверки тела запроса книг.
   app.use('/api/books', requireSession(db, now));
   app.use('/api', (request, _response, next) => {
